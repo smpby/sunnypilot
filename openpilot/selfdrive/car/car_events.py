@@ -124,7 +124,7 @@ class CarEvents:
 
     return events
 
-  def create_common_events(self, CS: structs.CarState, CS_prev: car.CarState, CC: car.CarControl | None = None):
+  def create_common_events(self, CS: structs.CarState, CS_prev: car.CarState, CC: car.CarControl = None):
     events = Events()
 
     CI = interfaces[self.CP.carFingerprint]
