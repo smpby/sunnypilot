@@ -1,13 +1,41 @@
 from openpilot.cereal import log
 
 from openpilot.system.ui.widgets.scroller import NavScroller
-from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl, BigMultiParamToggle
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigMultiParamToggle
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import InitialCruiseSpeedButton
 
 PERSONALITY_TO_INT = log.LongitudinalPersonality.schema.enumerants
+HIGH_SPEED_MAX_OPTIONS = [160, 170, 180, 190, 200, 210]
+
+
+class HighSpeedCruiseMaxButton(BigButton):
+  def __init__(self):
+    super().__init__("high-speed max", " ", description="Tap to cycle maximum allowed high-speed cruise limit (160–210 km/h).")
+    self.set_click_callback(self._cycle_max_speed)
+    self.refresh()
+
+  def _get_label_font_size(self):
+    return 42
+
+  def _get_current(self) -> int:
+    raw = ui_state.params.get("HighSpeedCruiseMaxSpeedKph", return_default=True)
+    try:
+      val = int(raw)
+    except (TypeError, ValueError):
+      val = 180
+    return val if val in HIGH_SPEED_MAX_OPTIONS else 180
+
+  def _cycle_max_speed(self):
+    cur = self._get_current()
+    nxt = HIGH_SPEED_MAX_OPTIONS[(HIGH_SPEED_MAX_OPTIONS.index(cur) + 1) % len(HIGH_SPEED_MAX_OPTIONS)]
+    ui_state.params.put("HighSpeedCruiseMaxSpeedKph", nxt)
+    self.refresh()
+
+  def refresh(self):
+    self.set_value(f"{self._get_current()} km/h")
 
 
 class DrivingLayoutMici(NavScroller):
@@ -31,6 +59,7 @@ class DrivingLayoutMici(NavScroller):
       description="Allow cruise speeds above 145 km/h with sunnypilot longitudinal control.\n" +
                   "On Tesla, set stock cruise to 150 km/h, accelerate with the gas pedal, and release to hold."
     )
+    self._high_speed_max_btn = HighSpeedCruiseMaxButton()
     self._high_speed_dumb_toggle = BigParamControl(
       "dumb cruise >145",
       "HighSpeedCruiseDumbMode",
@@ -46,6 +75,7 @@ class DrivingLayoutMici(NavScroller):
       self._personality_toggle,
       self._initial_cruise_speed,
       self._high_speed_cruise_toggle,
+      self._high_speed_max_btn,
       self._high_speed_dumb_toggle,
       always_on_dm_toggle,
       ldw_toggle,
@@ -89,7 +119,10 @@ class DrivingLayoutMici(NavScroller):
     if ui_state.CP is not None:
       self._personality_toggle.set_visible(ui_state.has_longitudinal_control)
       self._high_speed_cruise_toggle.set_visible(ui_state.has_longitudinal_control)
+      self._high_speed_max_btn.set_visible(ui_state.has_longitudinal_control)
       self._high_speed_dumb_toggle.set_visible(ui_state.has_longitudinal_control)
+
+    self._high_speed_max_btn.refresh()
 
     # Refresh toggles from params to mirror external changes
     for key, item in self._refresh_toggles:

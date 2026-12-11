@@ -1,3 +1,6 @@
+import time
+import numpy as np
+
 from openpilot.cereal import log
 from opendbc.car.structs import car
 from opendbc.car import DT_CTRL, structs
@@ -5,7 +8,12 @@ from opendbc.car.car_helpers import interfaces
 from opendbc.car.interfaces import MAX_CTRL_SPEED
 from opendbc.car.toyota.values import ToyotaFlags
 
+from openpilot.common.constants import CV
+from openpilot.common.params import Params
+from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
 from openpilot.selfdrive.selfdrived.events import Events
+from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
+from openpilot.sunnypilot.selfdrive.car.cruise_ext import V_CRUISE_HIGH_SPEED_MAX
 
 ButtonType = structs.CarState.ButtonEvent.Type
 GearShifter = structs.CarState.GearShifter
@@ -22,11 +30,31 @@ class CarEvents:
     self.no_steer_warning = False
     self.silent_steer_warning = True
 
+    self.params = Params()
+    self._hs_param_update_time = 0.0
+    self.high_speed_cruise_enabled = False
+    self.high_speed_cruise_dumb_mode = True
+    self.high_speed_cruise_max_kph = V_CRUISE_MAX
+    self._read_high_speed_params()
+
+  def _read_high_speed_params(self) -> None:
+    self.high_speed_cruise_enabled = self.params.get_bool("HighSpeedCruiseEnabled")
+    self.high_speed_cruise_dumb_mode = bool(self.params.get("HighSpeedCruiseDumbMode", return_default=True))
+    raw_max = self.params.get("HighSpeedCruiseMaxSpeedKph", return_default=True)
+    try:
+      self.high_speed_cruise_max_kph = int(np.clip(int(raw_max), V_CRUISE_MAX, V_CRUISE_HIGH_SPEED_MAX))
+    except (TypeError, ValueError):
+      self.high_speed_cruise_max_kph = 180
+
   def update(self, CS: car.CarState, CS_prev: car.CarState, CC: car.CarControl):
     if self.CP.brand in ('body', 'mock'):
       return Events()
 
-    events = self.create_common_events(CS, CS_prev)
+    if time.monotonic() - self._hs_param_update_time > PARAMS_UPDATE_PERIOD:
+      self._read_high_speed_params()
+      self._hs_param_update_time = time.monotonic()
+
+    events = self.create_common_events(CS, CS_prev, CC)
 
     if self.CP.brand == 'chrysler':
       # Low speed steer alert hysteresis logic
@@ -96,7 +124,7 @@ class CarEvents:
 
     return events
 
-  def create_common_events(self, CS: structs.CarState, CS_prev: car.CarState):
+  def create_common_events(self, CS: structs.CarState, CS_prev: car.CarState, CC: car.CarControl | None = None):
     events = Events()
 
     CI = interfaces[self.CP.carFingerprint]
@@ -126,7 +154,9 @@ class CarEvents:
       events.add(EventName.stockAeb)
     if CS.stockLkas:
       events.add(EventName.stockLkas)
-    if CS.vEgo > MAX_CTRL_SPEED:
+    hs_active = self.CP.openpilotLongitudinalControl and self.high_speed_cruise_enabled
+    max_ctrl_speed = max(MAX_CTRL_SPEED, (self.high_speed_cruise_max_kph + 5.0) * CV.KPH_TO_MS) if hs_active else MAX_CTRL_SPEED
+    if CS.vEgo > max_ctrl_speed:
       events.add(EventName.speedTooHigh)
     if CS.cruiseState.nonAdaptive:
       events.add(EventName.wrongCruiseMode)
@@ -141,7 +171,13 @@ class CarEvents:
     if CS.steeringPressed:
       events.add(EventName.steerOverride)
     if CS.steeringDisengage and not CS_prev.steeringDisengage:
-      events.add(EventName.steerDisengage)
+      # Do not cancel cruise on manual steering when lateral control is intentionally disabled in High-Speed Dumb Cruise
+      suppress_steer_disengage = (
+        hs_active and self.high_speed_cruise_dumb_mode and
+        (CC is not None and not CC.latActive)
+      )
+      if not suppress_steer_disengage:
+        events.add(EventName.steerDisengage)
     if CS.brakePressed and CS.standstill:
       events.add(EventName.preEnableStandstill)
     if CS.gasPressed:
