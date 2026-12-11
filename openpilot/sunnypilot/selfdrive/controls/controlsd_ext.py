@@ -30,7 +30,7 @@ class ControlsExt(ModelStateBase):
     self.blinker_pause_lateral = BlinkerPauseLateral()
     self.lat_active = False
     self.high_speed_cruise_enabled = self.params.get_bool("HighSpeedCruiseEnabled")
-    self.high_speed_cruise_dumb_mode = self.params.get_bool("HighSpeedCruiseDumbMode")
+    self.high_speed_cruise_dumb_mode = bool(self.params.get("HighSpeedCruiseDumbMode", return_default=True))
     self._lead_frame = -1
     self._leads: tuple[dict, dict] = ({}, {})
 
@@ -50,7 +50,7 @@ class ControlsExt(ModelStateBase):
     if time.monotonic() - self._param_update_time > PARAMS_UPDATE_PERIOD:
       self.blinker_pause_lateral.get_params()
       self.high_speed_cruise_enabled = self.params.get_bool("HighSpeedCruiseEnabled")
-      self.high_speed_cruise_dumb_mode = self.params.get_bool("HighSpeedCruiseDumbMode")
+      self.high_speed_cruise_dumb_mode = bool(self.params.get("HighSpeedCruiseDumbMode", return_default=True))
 
       if self.CP.lateralTuning.which() == 'torque':
         self.lat_delay = get_lat_delay(self.params, sm["lateralDelay"].lateralDelay)
