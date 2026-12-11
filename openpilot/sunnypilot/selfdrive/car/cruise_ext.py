@@ -24,7 +24,9 @@ CRUISE_BUTTON_TIMER = {ButtonType.decelCruise: 0, ButtonType.accelCruise: 0,
 
 V_CRUISE_MIN = 8
 V_CRUISE_MAX = 145
+V_CRUISE_HIGH_SPEED_MAX = 210
 V_CRUISE_UNSET = 255
+TESLA_PCM_CEILING_TRIGGER_KPH = 139.0
 
 
 def update_manual_button_timers(CS: car.CarState, button_timers: dict[car.CarState.ButtonEvent.Type, int]) -> None:
@@ -53,6 +55,13 @@ class VCruiseHelperSP:
     self.short_increment = self.params.get("CustomAccShortPressIncrement", return_default=True)
     self.long_increment = self.params.get("CustomAccLongPressIncrement", return_default=True)
 
+    # High-Speed Cruise (>145 km/h)
+    self.high_speed_cruise_enabled = self.params.get_bool("HighSpeedCruiseEnabled")
+    self.high_speed_cruise_max_kph = self._clamp_high_speed_max(self.params.get("HighSpeedCruiseMaxSpeedKph", return_default=True))
+    self._high_speed_latched_kph: float | None = None
+    self._high_speed_gas_pressed_prev = False
+    self._high_speed_pcm_speed_prev = 0.0
+
     self.enable_button_timers = CRUISE_BUTTON_TIMER
 
     # Speed Limit Assist
@@ -65,10 +74,55 @@ class VCruiseHelperSP:
     self.req_plus = False
     self.req_minus = False
 
+  @staticmethod
+  def _clamp_high_speed_max(val) -> int:
+    try:
+      return int(np.clip(int(val), V_CRUISE_MAX, V_CRUISE_HIGH_SPEED_MAX))
+    except (TypeError, ValueError):
+      return 180
+
+  @property
+  def v_cruise_max_kph(self) -> int:
+    if self.high_speed_cruise_enabled and self.CP.openpilotLongitudinalControl:
+      return self.high_speed_cruise_max_kph
+    return V_CRUISE_MAX
+
   def read_custom_set_speed_params(self) -> None:
     self.custom_acc_enabled = self.params.get_bool("CustomAccIncrementsEnabled")
     self.short_increment = self.params.get("CustomAccShortPressIncrement", return_default=True)
     self.long_increment = self.params.get("CustomAccLongPressIncrement", return_default=True)
+    self.high_speed_cruise_enabled = self.params.get_bool("HighSpeedCruiseEnabled")
+    self.high_speed_cruise_max_kph = self._clamp_high_speed_max(self.params.get("HighSpeedCruiseMaxSpeedKph", return_default=True))
+
+  def update_high_speed_pcm_cruise(self, CS: car.CarState, enabled: bool) -> float | None:
+    pcm_speed_kph = CS.cruiseState.speed * CV.MS_TO_KPH
+    v_ego_kph = CS.vEgo * CV.MS_TO_KPH
+
+    if (not self.high_speed_cruise_enabled or not self.CP.openpilotLongitudinalControl or
+        not enabled or not CS.cruiseState.available or CS.brakePressed or CS.cruiseState.speed <= 0):
+      self._high_speed_latched_kph = None
+      self._high_speed_gas_pressed_prev = False
+      self._high_speed_pcm_speed_prev = pcm_speed_kph
+      return None
+
+    # Scrolling down on the stock wheel or dropping below the PCM ceiling clears the high-speed latch
+    if pcm_speed_kph < TESLA_PCM_CEILING_TRIGGER_KPH or pcm_speed_kph < self._high_speed_pcm_speed_prev - 0.5:
+      self._high_speed_latched_kph = None
+    else:
+      above_pcm = v_ego_kph > max(pcm_speed_kph + 2.0, float(V_CRUISE_MAX))
+      if CS.gasPressed and above_pcm:
+        # Live-update target speed while accelerating above stock ceiling
+        self._high_speed_latched_kph = float(np.clip(round(v_ego_kph), V_CRUISE_MAX, self.high_speed_cruise_max_kph))
+      elif self._high_speed_gas_pressed_prev and not CS.gasPressed and above_pcm:
+        # Latch target speed on gas pedal release
+        self._high_speed_latched_kph = float(np.clip(round(v_ego_kph), V_CRUISE_MAX, self.high_speed_cruise_max_kph))
+      elif self._high_speed_latched_kph is None and above_pcm:
+        # Engaged while already driving above stock ceiling
+        self._high_speed_latched_kph = float(np.clip(round(v_ego_kph), V_CRUISE_MAX, self.high_speed_cruise_max_kph))
+
+    self._high_speed_gas_pressed_prev = bool(CS.gasPressed)
+    self._high_speed_pcm_speed_prev = pcm_speed_kph
+    return self._high_speed_latched_kph
 
   def update_v_cruise_delta(self, long_press: bool, v_cruise_delta: float) -> tuple[bool, float]:
     if not self.custom_acc_enabled:
@@ -133,7 +187,7 @@ class VCruiseHelperSP:
   def update_speed_limit_assist_v_cruise_non_pcm(self) -> None:
     if self.sla_state in SLA_ACTIVE_STATES and (self.prev_sla_state not in SLA_ACTIVE_STATES or
                                                 self.update_speed_limit_final_last_changed):
-      self.v_cruise_kph = np.clip(round(self.speed_limit_final_last_kph, 1), self.v_cruise_min, V_CRUISE_MAX)
+      self.v_cruise_kph = np.clip(round(self.speed_limit_final_last_kph, 1), self.v_cruise_min, self.v_cruise_max_kph)
 
     self.prev_sla_state = self.sla_state
     self.prev_speed_limit_final_last_kph = self.speed_limit_final_last_kph

@@ -30,6 +30,16 @@ ACC_NOLONG_DESCRIPTION = tr_noop("This feature can only be used with sunnypilot 
 ACC_PCMCRUISE_DISABLED_DESCRIPTION = tr_noop("This feature is not supported on this platform due to vehicle limitations.")
 ONROAD_ONLY_DESCRIPTION = tr_noop("Start the vehicle to check vehicle compatibility.")
 
+HIGH_SPEED_CRUISE_DESC = tr_noop(
+  "Allow cruise speeds above 145 km/h with sunnypilot longitudinal control. "
+  "On Tesla, set stock cruise to max (150 km/h), accelerate with the gas pedal to your target speed, and release to hold. "
+  "Scroll down or brake to cancel."
+)
+HIGH_SPEED_CRUISE_DUMB_DESC = tr_noop(
+  "Above 145 km/h, disable distance control (ACC), curve/E2E slowdowns, and lane keeping to hold constant speed only. "
+  "Stock AEB and FCW warnings remain active."
+)
+
 
 class CruiseLayout(Widget):
   def __init__(self):
@@ -82,6 +92,23 @@ class CruiseLayout(Widget):
       callback=lambda: self._set_current_panel(PanelType.SLA)
     )
 
+    self.high_speed_cruise_toggle = toggle_item_sp(
+      title=tr("High-Speed Cruise (>145 km/h) (Experimental)"),
+      description=tr(HIGH_SPEED_CRUISE_DESC),
+      param="HighSpeedCruiseEnabled",
+      callback=self._on_high_speed_cruise_toggle)
+
+    self.high_speed_cruise_max_speed = option_item_sp(
+      title=tr("Max High-Speed Cruise (km/h)"),
+      param="HighSpeedCruiseMaxSpeedKph",
+      min_value=150, max_value=210, value_change_step=10,
+      inline=True)
+
+    self.high_speed_cruise_dumb_mode = toggle_item_sp(
+      title=tr("Dumb Cruise >145 km/h (No ACC / No Steering)"),
+      description=tr(HIGH_SPEED_CRUISE_DUMB_DESC),
+      param="HighSpeedCruiseDumbMode")
+
     items = [
       self.icbm_toggle,
       self.scc_v_toggle,
@@ -89,6 +116,9 @@ class CruiseLayout(Widget):
       self.custom_acc_toggle,
       self.custom_acc_short_increment,
       self.custom_acc_long_increment,
+      self.high_speed_cruise_toggle,
+      self.high_speed_cruise_max_speed,
+      self.high_speed_cruise_dumb_mode,
       self.sla_settings_button,
     ]
     return items
@@ -148,10 +178,16 @@ class CruiseLayout(Widget):
         self.scc_v_toggle.action_item.set_enabled(False)
         self.scc_m_toggle.action_item.set_enabled(False)
 
+      self.high_speed_cruise_toggle.action_item.set_enabled(has_long)
+      if not has_long:
+        self.high_speed_cruise_toggle.action_item.set_state(False)
+        ui_state.params.put_bool("HighSpeedCruiseEnabled", False)
+
     else:
       has_icbm = has_long = False
       self.icbm_toggle.action_item.set_enabled(False)
       self.icbm_toggle.set_description(tr(ONROAD_ONLY_DESCRIPTION))
+      self.high_speed_cruise_toggle.action_item.set_enabled(False)
 
     show_custom_acc_desc = False
 
@@ -176,9 +212,16 @@ class CruiseLayout(Widget):
         self.custom_acc_toggle.show_description(True)
 
     self._on_custom_acc_toggle(self.custom_acc_toggle.action_item.get_state())
+    self._on_high_speed_cruise_toggle(self.high_speed_cruise_toggle.action_item.get_state())
 
   def _on_custom_acc_toggle(self, state):
     self.custom_acc_short_increment.set_visible(state)
     self.custom_acc_long_increment.set_visible(state)
     self.custom_acc_short_increment.action_item.set_enabled(self.custom_acc_toggle.action_item.enabled)
     self.custom_acc_long_increment.action_item.set_enabled(self.custom_acc_toggle.action_item.enabled)
+
+  def _on_high_speed_cruise_toggle(self, state):
+    self.high_speed_cruise_max_speed.set_visible(state)
+    self.high_speed_cruise_dumb_mode.set_visible(state)
+    self.high_speed_cruise_max_speed.action_item.set_enabled(self.high_speed_cruise_toggle.action_item.enabled)
+    self.high_speed_cruise_dumb_mode.action_item.set_enabled(self.high_speed_cruise_toggle.action_item.enabled)

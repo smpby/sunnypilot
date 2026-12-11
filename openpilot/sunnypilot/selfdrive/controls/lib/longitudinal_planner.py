@@ -5,11 +5,17 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 
+import time
+import numpy as np
+
 from openpilot.cereal import messaging, custom
 from opendbc.car import structs
 from openpilot.common.constants import CV
+from openpilot.common.params import Params
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
+from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
+from openpilot.sunnypilot.selfdrive.car.cruise_ext import V_CRUISE_HIGH_SPEED_MAX
 from openpilot.sunnypilot.selfdrive.controls.lib.e2e_alerts_helper import E2EAlertsHelper
 from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.smart_cruise_control import SmartCruiseControl
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist
@@ -47,6 +53,30 @@ class LongitudinalPlannerSP:
     self.output_a_target = 0.
     self.stop_hold = StopHold()
 
+    # High-Speed Cruise (>145 km/h)
+    self.params = Params()
+    self._hs_param_update_time = 0.0
+    self.high_speed_cruise_enabled = False
+    self.high_speed_cruise_max_kph = V_CRUISE_MAX
+    self.high_speed_cruise_dumb_mode = True
+    self.dumb_cruise_active = False
+    self._read_high_speed_params()
+
+  def _read_high_speed_params(self) -> None:
+    self.high_speed_cruise_enabled = self.params.get_bool("HighSpeedCruiseEnabled")
+    self.high_speed_cruise_dumb_mode = self.params.get_bool("HighSpeedCruiseDumbMode")
+    raw_max = self.params.get("HighSpeedCruiseMaxSpeedKph", return_default=True)
+    try:
+      self.high_speed_cruise_max_kph = int(np.clip(int(raw_max), V_CRUISE_MAX, V_CRUISE_HIGH_SPEED_MAX))
+    except (TypeError, ValueError):
+      self.high_speed_cruise_max_kph = 180
+
+  @property
+  def v_cruise_max_kph(self) -> int:
+    if self.high_speed_cruise_enabled and self.openpilot_longitudinal:
+      return self.high_speed_cruise_max_kph
+    return V_CRUISE_MAX
+
   # LongitudinalPlanner assigns this every frame: a release shorter than the debounce keeps the stop
   @property
   def output_should_stop(self) -> bool:
@@ -58,8 +88,14 @@ class LongitudinalPlannerSP:
 
   def update_targets(self, sm: messaging.SubMaster, v_ego: float, a_ego: float, v_cruise: float) -> tuple[float, float]:
     CS = sm['carState']
-    v_cruise_cluster_kph = min(CS.vCruiseCluster, V_CRUISE_MAX)
+    v_cruise_cluster_kph = min(CS.vCruiseCluster, self.v_cruise_max_kph)
     v_cruise_cluster = v_cruise_cluster_kph * CV.KPH_TO_MS
+
+    if self.dumb_cruise_active:
+      self.source = LongitudinalPlanSource.cruise
+      self.output_v_target = v_cruise
+      self.output_a_target = a_ego
+      return self.output_v_target, self.output_a_target
 
     long_enabled = sm['carControl'].enabled
     long_override = sm['carControl'].cruiseControl.override
@@ -93,6 +129,10 @@ class LongitudinalPlannerSP:
       self.curve_speed = NoCurveSpeed() if scc_curves else CurveSpeed(self.dt)
 
   def update(self, sm: messaging.SubMaster) -> None:
+    if time.monotonic() - self._hs_param_update_time > PARAMS_UPDATE_PERIOD:
+      self._read_high_speed_params()
+      self._hs_param_update_time = time.monotonic()
+
     self._update_curve_speed()
 
     self.events_sp.clear()

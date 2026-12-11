@@ -10,8 +10,10 @@ import openpilot.cereal.messaging as messaging
 from openpilot.cereal import log, custom
 
 from opendbc.car import structs
+from openpilot.common.constants import CV
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
 from openpilot.sunnypilot.livedelay.helpers import get_lat_delay
 from openpilot.sunnypilot.modeld_v2.modeld_base import ModelStateBase
@@ -27,6 +29,8 @@ class ControlsExt(ModelStateBase):
     self._param_update_time: float = 0.0
     self.blinker_pause_lateral = BlinkerPauseLateral()
     self.lat_active = False
+    self.high_speed_cruise_enabled = self.params.get_bool("HighSpeedCruiseEnabled")
+    self.high_speed_cruise_dumb_mode = self.params.get_bool("HighSpeedCruiseDumbMode")
     self._lead_frame = -1
     self._leads: tuple[dict, dict] = ({}, {})
 
@@ -45,6 +49,8 @@ class ControlsExt(ModelStateBase):
   def get_params_sp(self, sm: messaging.SubMaster) -> None:
     if time.monotonic() - self._param_update_time > PARAMS_UPDATE_PERIOD:
       self.blinker_pause_lateral.get_params()
+      self.high_speed_cruise_enabled = self.params.get_bool("HighSpeedCruiseEnabled")
+      self.high_speed_cruise_dumb_mode = self.params.get_bool("HighSpeedCruiseDumbMode")
 
       if self.CP.lateralTuning.which() == 'torque':
         self.lat_delay = get_lat_delay(self.params, sm["lateralDelay"].lateralDelay)
@@ -58,6 +64,13 @@ class ControlsExt(ModelStateBase):
   def _get_lat_active(self, sm: messaging.SubMaster) -> bool:
     if self.blinker_pause_lateral.update(sm['carState']):
       return False
+
+    if (self.CP.openpilotLongitudinalControl
+        and self.high_speed_cruise_enabled
+        and self.high_speed_cruise_dumb_mode):
+      cs = sm['carState']
+      if cs.vEgo * CV.MS_TO_KPH > V_CRUISE_MAX or (cs.vCruise != V_CRUISE_UNSET and cs.vCruise > V_CRUISE_MAX):
+        return False
 
     ss_sp = sm['selfdriveStateSP']
     if ss_sp.mads.available:
