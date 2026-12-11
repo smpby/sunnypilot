@@ -25,6 +25,18 @@ class DrivingLayoutMici(NavScroller):
                                  description="Warn when you drift across a detected lane line.\n" +
                                              "Only above 31 mph (50 km/h), with no turn signal.")
     always_on_dm_toggle = BigParamControl("always-on driver monitor", "AlwaysOnDM", description="Monitor the driver even when sunnypilot is not engaged.")
+    self._high_speed_cruise_toggle = BigParamControl(
+      "high-speed cruise >145",
+      "HighSpeedCruiseEnabled",
+      description="Allow cruise speeds above 145 km/h with sunnypilot longitudinal control.\n" +
+                  "On Tesla, set stock cruise to 150 km/h, accelerate with the gas pedal, and release to hold."
+    )
+    self._high_speed_dumb_toggle = BigParamControl(
+      "dumb cruise >145",
+      "HighSpeedCruiseDumbMode",
+      description="Above 145 km/h, disable ACC distance braking, curve/E2E slowdowns, and lane keeping.\n" +
+                  "Stock AEB and FCW warnings remain active."
+    )
     enable_openpilot = BigParamControl("enable sunnypilot", "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                        description="Enable to use sunnypilot driver assistance.\n" +
                                                    "Disable to use your car's stock driver assistance.")
@@ -33,6 +45,8 @@ class DrivingLayoutMici(NavScroller):
     self._scroller.add_widgets([
       self._personality_toggle,
       self._initial_cruise_speed,
+      self._high_speed_cruise_toggle,
+      self._high_speed_dumb_toggle,
       always_on_dm_toggle,
       ldw_toggle,
       enable_openpilot,
@@ -43,6 +57,7 @@ class DrivingLayoutMici(NavScroller):
       ("IsLdwEnabled", ldw_toggle),
       ("AlwaysOnDM", always_on_dm_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),
+      ("HighSpeedCruiseEnabled", self._high_speed_cruise_toggle),
     )
 
     enable_openpilot.set_enabled(lambda: not ui_state.engaged)
@@ -73,7 +88,10 @@ class DrivingLayoutMici(NavScroller):
 
     if ui_state.CP is not None:
       self._personality_toggle.set_visible(ui_state.has_longitudinal_control)
+      self._high_speed_cruise_toggle.set_visible(ui_state.has_longitudinal_control)
+      self._high_speed_dumb_toggle.set_visible(ui_state.has_longitudinal_control)
 
     # Refresh toggles from params to mirror external changes
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
+    self._high_speed_dumb_toggle.set_checked(bool(ui_state.params.get("HighSpeedCruiseDumbMode", return_default=True)))

@@ -254,3 +254,37 @@ sections:
       - type: capability
         field: has_icbm
         equals: true
+- id: high_speed_cruise
+  title: High-Speed Cruise (>145 km/h)
+  description: Experimental high-speed cruise control with sunnypilot longitudinal control
+  visibility:
+  - type: capability
+    field: has_longitudinal_control
+    equals: true
+  items:
+  - key: HighSpeedCruiseEnabled
+    widget: toggle
+    title: Enable High-Speed Cruise (>145 km/h) (Experimental)
+    description: Allow cruise speeds above 145 km/h with sunnypilot longitudinal control. On Tesla, set stock cruise to max (150 km/h), accelerate with the gas pedal to your target speed, and release to hold. Scroll down or brake to cancel.
+    enablement:
+    - $ref: '#/macros/longitudinal'
+  - key: HighSpeedCruiseMaxSpeedKph
+    widget: option
+    title: Max High-Speed Cruise (km/h)
+    min: 150
+    max: 210
+    step: 10
+    enablement:
+    - $ref: '#/macros/longitudinal'
+    - type: param
+      key: HighSpeedCruiseEnabled
+      equals: true
+  - key: HighSpeedCruiseDumbMode
+    widget: toggle
+    title: Dumb Cruise >145 km/h (No ACC / No Steering)
+    description: Above 145 km/h, disable distance control (ACC), curve/E2E slowdowns, and lane keeping to hold constant speed only. Stock AEB and FCW warnings remain active.
+    enablement:
+    - $ref: '#/macros/longitudinal'
+    - type: param
+      key: HighSpeedCruiseEnabled
+      equals: true
