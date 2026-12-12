@@ -288,3 +288,9 @@ sections:
     - type: param
       key: HighSpeedCruiseEnabled
       equals: true
+  - key: DisableE2ELongitudinal
+    widget: toggle
+    title: No E2E / Curve Slowdown (Pure ACC)
+    description: Disable vision E2E and CurveSpeed slowdowns in curves while keeping normal ACC lead-car distance control (MPC) active.
+    enablement:
+    - $ref: '#/macros/longitudinal'

@@ -1076,6 +1076,19 @@
                   "equals": true
                 }
               ]
+            },
+            {
+              "key": "DisableE2ELongitudinal",
+              "widget": "toggle",
+              "title": "No E2E / Curve Slowdown (Pure ACC)",
+              "description": "Disable vision E2E and CurveSpeed slowdowns in curves while keeping normal ACC lead-car distance control (MPC) active.",
+              "enablement": [
+                {
+                  "type": "capability",
+                  "field": "has_longitudinal_control",
+                  "equals": true
+                }
+              ]
             }
           ]
         }

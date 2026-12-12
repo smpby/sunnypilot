@@ -66,6 +66,11 @@ class DrivingLayoutMici(NavScroller):
       description="Above 145 km/h, disable ACC distance braking, curve/E2E slowdowns, and lane keeping.\n" +
                   "Stock AEB and FCW warnings remain active."
     )
+    self._disable_e2e_long_toggle = BigParamControl(
+      "no e2e / curve slowdown",
+      "DisableE2ELongitudinal",
+      description="Disable vision E2E and CurveSpeed slowdowns in curves while keeping normal ACC lead-car distance control (MPC) active."
+    )
     enable_openpilot = BigParamControl("enable sunnypilot", "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                        description="Enable to use sunnypilot driver assistance.\n" +
                                                    "Disable to use your car's stock driver assistance.")
@@ -77,6 +82,7 @@ class DrivingLayoutMici(NavScroller):
       self._high_speed_cruise_toggle,
       self._high_speed_max_btn,
       self._high_speed_dumb_toggle,
+      self._disable_e2e_long_toggle,
       always_on_dm_toggle,
       ldw_toggle,
       enable_openpilot,
@@ -88,6 +94,7 @@ class DrivingLayoutMici(NavScroller):
       ("AlwaysOnDM", always_on_dm_toggle),
       ("OpenpilotEnabledToggle", enable_openpilot),
       ("HighSpeedCruiseEnabled", self._high_speed_cruise_toggle),
+      ("DisableE2ELongitudinal", self._disable_e2e_long_toggle),
     )
 
     enable_openpilot.set_enabled(lambda: not ui_state.engaged)
@@ -121,6 +128,7 @@ class DrivingLayoutMici(NavScroller):
       self._high_speed_cruise_toggle.set_visible(ui_state.has_longitudinal_control)
       self._high_speed_max_btn.set_visible(ui_state.has_longitudinal_control)
       self._high_speed_dumb_toggle.set_visible(ui_state.has_longitudinal_control)
+      self._disable_e2e_long_toggle.set_visible(ui_state.has_longitudinal_control)
 
     self._high_speed_max_btn.refresh()
 

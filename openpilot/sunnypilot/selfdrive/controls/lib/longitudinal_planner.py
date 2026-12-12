@@ -59,12 +59,14 @@ class LongitudinalPlannerSP:
     self.high_speed_cruise_enabled = False
     self.high_speed_cruise_max_kph = V_CRUISE_MAX
     self.high_speed_cruise_dumb_mode = True
+    self.disable_e2e_longitudinal = False
     self.dumb_cruise_active = False
     self._read_high_speed_params()
 
   def _read_high_speed_params(self) -> None:
     self.high_speed_cruise_enabled = self.params.get_bool("HighSpeedCruiseEnabled")
     self.high_speed_cruise_dumb_mode = bool(self.params.get("HighSpeedCruiseDumbMode", return_default=True))
+    self.disable_e2e_longitudinal = self.params.get_bool("DisableE2ELongitudinal")
     raw_max = self.params.get("HighSpeedCruiseMaxSpeedKph", return_default=True)
     try:
       self.high_speed_cruise_max_kph = int(np.clip(int(raw_max), V_CRUISE_MAX, V_CRUISE_HIGH_SPEED_MAX))

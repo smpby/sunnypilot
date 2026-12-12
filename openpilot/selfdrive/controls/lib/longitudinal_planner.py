@@ -150,6 +150,9 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
 
     if self.dumb_cruise_active:
       candidates = [(self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)]
+    elif self.CP.openpilotLongitudinalControl and self.disable_e2e_longitudinal:
+      candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
+                    (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)]
     else:
       candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
                     (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop),
