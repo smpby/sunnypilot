@@ -171,7 +171,9 @@ class CarEvents:
     if CS.steeringPressed:
       events.add(EventName.steerOverride)
     if CS.steeringDisengage and not CS_prev.steeringDisengage:
-      events.add(EventName.steerDisengage)
+      # Matches patched panda tesla.h: only disengage on steering override when lateral steering is active
+      if CC is None or CC.latActive:
+        events.add(EventName.steerDisengage)
     if CS.brakePressed and CS.standstill:
       events.add(EventName.preEnableStandstill)
     if CS.gasPressed:
