@@ -30,7 +30,8 @@ V_CRUISE_PAUSED = 1.0
 V_CRUISE_UNSET = 255
 TESLA_PCM_CEILING_TRIGGER_KPH = 139.0
 HIGH_SPEED_STEP_KPH = 5.0
-HIGH_SPEED_PAUSE_HOLD_FRAMES = 60  # 0.6 s at 100 Hz
+HIGH_SPEED_PAUSE_HOLD_FRAMES = 50  # 0.5 s at 100 Hz
+HIGH_SPEED_SCROLL_DEBOUNCE_FRAMES = 15  # 0.15 s to distinguish scroll-down/up from pegged-150 scroll-up
 
 
 def update_manual_button_timers(CS: car.CarState, button_timers: dict[car.CarState.ButtonEvent.Type, int]) -> None:
@@ -67,6 +68,7 @@ class VCruiseHelperSP:
     self._high_speed_saved_kph: float | None = None
     self._hs_alt_timer = 0
     self._hs_alt_long_triggered = False
+    self._hs_pending_short_timer = 0
     self._high_speed_pcm_speed_prev = 0.0
 
     self.enable_button_timers = CRUISE_BUTTON_TIMER
@@ -139,15 +141,41 @@ class VCruiseHelperSP:
       self._high_speed_saved_kph = None
       self._hs_alt_timer = 0
       self._hs_alt_long_triggered = False
+      self._hs_pending_short_timer = 0
       self._high_speed_pcm_speed_prev = pcm_speed_kph
       return None
 
-    # Handle explicit button events (no automatic speed increase on gas pedal!)
+    # Hold >= 0.5 s toggles Pause / Resume
     if self._hs_alt_timer > 0:
       self._hs_alt_timer += 1
       if self._hs_alt_timer >= HIGH_SPEED_PAUSE_HOLD_FRAMES and not self._hs_alt_long_triggered:
         self._hs_alt_long_triggered = True
+        self._hs_pending_short_timer = 0
         self._hs_toggle_pause(pcm_speed_kph)
+
+    # Stock scroll wheel changed DI_digitalSpeed -> directly step +5 / -5 and cancel any pending altButton2 pulse
+    pcm_delta = pcm_speed_kph - self._high_speed_pcm_speed_prev
+    if abs(pcm_delta) > 0.5 and self._high_speed_pcm_speed_prev > 0.0:
+      self._hs_pending_short_timer = 0
+      if pcm_delta < -0.5:
+        if self._high_speed_paused:
+          self._hs_toggle_pause(pcm_speed_kph)
+        elif self._high_speed_latched_kph is not None:
+          self._hs_step_speed(-1, pcm_speed_kph)
+      elif pcm_delta > 0.5:
+        if self._high_speed_paused:
+          self._hs_toggle_pause(pcm_speed_kph)
+        elif self._high_speed_latched_kph is not None:
+          self._hs_step_speed(+1, pcm_speed_kph)
+
+    # Deferred short-press fires after 0.15 s ONLY if DI_digitalSpeed did not change (i.e. scroll-up pegged at 150 km/h)
+    if self._hs_pending_short_timer > 0:
+      self._hs_pending_short_timer -= 1
+      if self._hs_pending_short_timer == 0:
+        if self._high_speed_paused:
+          self._hs_toggle_pause(pcm_speed_kph)
+        elif pcm_speed_kph >= TESLA_PCM_CEILING_TRIGGER_KPH or self._high_speed_latched_kph is not None:
+          self._hs_step_speed(+1, pcm_speed_kph)
 
     for b in CS.buttonEvents:
       if b.type == ButtonType.accelCruise and b.pressed:
@@ -160,26 +188,16 @@ class VCruiseHelperSP:
           self._hs_alt_timer = 1
           self._hs_alt_long_triggered = False
         else:
-          # Short press released before hold threshold:
-          # - If paused: resume immediately
-          # - On PARTY-only bus (no separate tilt left/right): step +5 km/h when at stock ceiling
           if self._hs_alt_timer > 0 and not self._hs_alt_long_triggered:
             if self._high_speed_paused:
+              # Resume immediately on short press
               self._hs_toggle_pause(pcm_speed_kph)
-            elif pcm_speed_kph >= TESLA_PCM_CEILING_TRIGGER_KPH or self._high_speed_latched_kph is not None:
-              self._hs_step_speed(+1, pcm_speed_kph)
+              self._hs_pending_short_timer = 0
+            else:
+              # Defer 0.15 s so a scroll-down (which drops DI_digitalSpeed ~20 ms later) cancels this instead of fighting it
+              self._hs_pending_short_timer = HIGH_SPEED_SCROLL_DEBOUNCE_FRAMES
           self._hs_alt_timer = 0
           self._hs_alt_long_triggered = False
-
-    # Stock scroll wheel scrolled down -> step -5 km/h (or exit high-speed latch when <= stock speed)
-    if pcm_speed_kph < self._high_speed_pcm_speed_prev - 0.5:
-      if self._high_speed_paused:
-        self._hs_toggle_pause(pcm_speed_kph)
-      elif self._high_speed_latched_kph is not None:
-        if pcm_speed_kph < TESLA_PCM_CEILING_TRIGGER_KPH - 10.0:
-          self._high_speed_latched_kph = None
-        else:
-          self._hs_step_speed(-1, pcm_speed_kph)
 
     self._high_speed_pcm_speed_prev = pcm_speed_kph
     if self._high_speed_paused:

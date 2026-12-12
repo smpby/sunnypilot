@@ -155,8 +155,7 @@ class CarEvents:
     if CS.stockLkas:
       events.add(EventName.stockLkas)
     hs_active = self.CP.openpilotLongitudinalControl and self.high_speed_cruise_enabled
-    max_ctrl_speed = max(MAX_CTRL_SPEED, (self.high_speed_cruise_max_kph + 5.0) * CV.KPH_TO_MS) if hs_active else MAX_CTRL_SPEED
-    if CS.vEgo > max_ctrl_speed:
+    if not hs_active and CS.vEgo > MAX_CTRL_SPEED:
       events.add(EventName.speedTooHigh)
     if CS.cruiseState.nonAdaptive:
       events.add(EventName.wrongCruiseMode)

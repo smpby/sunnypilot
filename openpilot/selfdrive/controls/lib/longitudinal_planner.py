@@ -25,11 +25,12 @@ A_FORCE_DECEL_MIN = -1.2  # unresponsive driver, soft disable
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
 
-def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_CRUISE_MIN, j_up_min=None):
+def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_CRUISE_MIN, j_up_min=None, j_down_min=None):
   target_accel = np.clip(v_cruise - v_ego, a_min, ACCEL_MAX)
   j_cruise = np.interp(v_ego, J_CRUISE_BP, J_CRUISE_VALS)
   j_up = max(j_cruise, j_up_min) if j_up_min is not None else j_cruise
-  target_accel = float(np.clip(target_accel, min(a_cruise_prev, a_target_prev) - j_cruise * dt, a_cruise_prev + j_up * dt))
+  j_down = max(j_cruise, j_down_min) if j_down_min is not None else j_cruise
+  target_accel = float(np.clip(target_accel, min(a_cruise_prev, a_target_prev) - j_down * dt, a_cruise_prev + j_up * dt))
 
   return target_accel
 
@@ -78,7 +79,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     a_cruise_min = A_CRUISE_MIN
     if high_speed_paused:
       v_cruise = 0.0
-      a_cruise_min = -0.35  # gentle coasting while keeping DI_cruiseState ENABLED
+      a_cruise_min = -2.2  # strong Tesla regen braking while keeping DI_cruiseState ENABLED
     if sm['controlsState'].forceDecel:
       v_cruise = 0.0
       a_cruise_min = A_FORCE_DECEL_MIN
@@ -141,7 +142,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
     j_up_min = 1.5 if (self.dumb_cruise_active and self.v_desired_filter.x < v_cruise) else None
-    self.a_cruise = get_cruise_accel(v_cruise, self.v_desired_filter.x, self.a_cruise, prev_output_a_target, self.dt, a_cruise_min, j_up_min=j_up_min)
+    j_down_min = 2.5 if high_speed_paused else None
+    self.a_cruise = get_cruise_accel(v_cruise, self.v_desired_filter.x, self.a_cruise, prev_output_a_target, self.dt, a_cruise_min, j_up_min=j_up_min, j_down_min=j_down_min)
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
