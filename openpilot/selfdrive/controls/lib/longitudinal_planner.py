@@ -60,14 +60,25 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     personality = sm['selfdriveState'].personality
     v_cruise_initialized = sm['carState'].vCruise != V_CRUISE_UNSET
     v_cruise_kph = min(sm['carState'].vCruise, self.v_cruise_max_kph)
+    high_speed_paused = (
+      self.CP.openpilotLongitudinalControl
+      and self.high_speed_cruise_enabled
+      and v_cruise_initialized
+      and 0.5 <= sm['carState'].vCruise <= 1.5
+    )
     self.dumb_cruise_active = (
       self.CP.openpilotLongitudinalControl
       and self.high_speed_cruise_enabled
-      and self.high_speed_cruise_dumb_mode
-      and ((v_cruise_initialized and v_cruise_kph > V_CRUISE_MAX) or v_ego * CV.MS_TO_KPH > V_CRUISE_MAX)
+      and (
+        high_speed_paused or
+        (self.high_speed_cruise_dumb_mode and ((v_cruise_initialized and v_cruise_kph > V_CRUISE_MAX) or v_ego * CV.MS_TO_KPH > V_CRUISE_MAX))
+      )
     )
     v_cruise = v_cruise_kph * CV.KPH_TO_MS
     a_cruise_min = A_CRUISE_MIN
+    if high_speed_paused:
+      v_cruise = 0.0
+      a_cruise_min = -0.35  # gentle coasting while keeping DI_cruiseState ENABLED
     if sm['controlsState'].forceDecel:
       v_cruise = 0.0
       a_cruise_min = A_FORCE_DECEL_MIN

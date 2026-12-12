@@ -4,6 +4,7 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import math
 import numpy as np
 
 from openpilot.cereal import custom
@@ -25,8 +26,11 @@ CRUISE_BUTTON_TIMER = {ButtonType.decelCruise: 0, ButtonType.accelCruise: 0,
 V_CRUISE_MIN = 8
 V_CRUISE_MAX = 145
 V_CRUISE_HIGH_SPEED_MAX = 210
+V_CRUISE_PAUSED = 1.0
 V_CRUISE_UNSET = 255
 TESLA_PCM_CEILING_TRIGGER_KPH = 139.0
+HIGH_SPEED_STEP_KPH = 5.0
+HIGH_SPEED_PAUSE_HOLD_FRAMES = 60  # 0.6 s at 100 Hz
 
 
 def update_manual_button_timers(CS: car.CarState, button_timers: dict[car.CarState.ButtonEvent.Type, int]) -> None:
@@ -59,7 +63,10 @@ class VCruiseHelperSP:
     self.high_speed_cruise_enabled = self.params.get_bool("HighSpeedCruiseEnabled")
     self.high_speed_cruise_max_kph = self._clamp_high_speed_max(self.params.get("HighSpeedCruiseMaxSpeedKph", return_default=True))
     self._high_speed_latched_kph: float | None = None
-    self._high_speed_gas_pressed_prev = False
+    self._high_speed_paused = False
+    self._high_speed_saved_kph: float | None = None
+    self._hs_alt_timer = 0
+    self._hs_alt_long_triggered = False
     self._high_speed_pcm_speed_prev = 0.0
 
     self.enable_button_timers = CRUISE_BUTTON_TIMER
@@ -94,34 +101,89 @@ class VCruiseHelperSP:
     self.high_speed_cruise_enabled = self.params.get_bool("HighSpeedCruiseEnabled")
     self.high_speed_cruise_max_kph = self._clamp_high_speed_max(self.params.get("HighSpeedCruiseMaxSpeedKph", return_default=True))
 
+  def _hs_toggle_pause(self, pcm_speed_kph: float) -> None:
+    if not self._high_speed_paused:
+      self._high_speed_saved_kph = self._high_speed_latched_kph if self._high_speed_latched_kph is not None else pcm_speed_kph
+      self._high_speed_paused = True
+    else:
+      self._high_speed_paused = False
+      if self._high_speed_saved_kph is not None and self._high_speed_saved_kph > pcm_speed_kph:
+        self._high_speed_latched_kph = float(np.clip(self._high_speed_saved_kph, V_CRUISE_MAX, self.high_speed_cruise_max_kph))
+
+  def _hs_step_speed(self, direction: int, pcm_speed_kph: float) -> None:
+    if self._high_speed_paused:
+      self._hs_toggle_pause(pcm_speed_kph)
+      return
+
+    cur = self._high_speed_latched_kph if self._high_speed_latched_kph is not None else pcm_speed_kph
+    if direction > 0:
+      nxt = (math.floor(cur / HIGH_SPEED_STEP_KPH) + 1.0) * HIGH_SPEED_STEP_KPH
+      nxt = min(nxt, float(self.high_speed_cruise_max_kph))
+      if nxt > pcm_speed_kph:
+        self._high_speed_latched_kph = nxt
+    else:
+      if self._high_speed_latched_kph is not None:
+        nxt = (math.ceil(cur / HIGH_SPEED_STEP_KPH) - 1.0) * HIGH_SPEED_STEP_KPH
+        if nxt <= pcm_speed_kph:
+          self._high_speed_latched_kph = None
+        else:
+          self._high_speed_latched_kph = nxt
+
   def update_high_speed_pcm_cruise(self, CS: car.CarState, enabled: bool) -> float | None:
     pcm_speed_kph = CS.cruiseState.speed * CV.MS_TO_KPH
-    v_ego_kph = CS.vEgo * CV.MS_TO_KPH
 
     if (not self.high_speed_cruise_enabled or not self.CP.openpilotLongitudinalControl or
         not enabled or not CS.cruiseState.available or CS.brakePressed or CS.cruiseState.speed <= 0):
       self._high_speed_latched_kph = None
-      self._high_speed_gas_pressed_prev = False
+      self._high_speed_paused = False
+      self._high_speed_saved_kph = None
+      self._hs_alt_timer = 0
+      self._hs_alt_long_triggered = False
       self._high_speed_pcm_speed_prev = pcm_speed_kph
       return None
 
-    # Scrolling down on the stock wheel or dropping below the PCM ceiling clears the high-speed latch
-    if pcm_speed_kph < TESLA_PCM_CEILING_TRIGGER_KPH or pcm_speed_kph < self._high_speed_pcm_speed_prev - 0.5:
-      self._high_speed_latched_kph = None
-    else:
-      above_pcm = v_ego_kph > max(pcm_speed_kph + 2.0, float(V_CRUISE_MAX))
-      if CS.gasPressed and above_pcm:
-        # Live-update target speed while accelerating above stock ceiling
-        self._high_speed_latched_kph = float(np.clip(round(v_ego_kph), V_CRUISE_MAX, self.high_speed_cruise_max_kph))
-      elif self._high_speed_gas_pressed_prev and not CS.gasPressed and above_pcm:
-        # Latch target speed on gas pedal release
-        self._high_speed_latched_kph = float(np.clip(round(v_ego_kph), V_CRUISE_MAX, self.high_speed_cruise_max_kph))
-      elif self._high_speed_latched_kph is None and above_pcm:
-        # Engaged while already driving above stock ceiling
-        self._high_speed_latched_kph = float(np.clip(round(v_ego_kph), V_CRUISE_MAX, self.high_speed_cruise_max_kph))
+    # Handle explicit button events (no automatic speed increase on gas pedal!)
+    if self._hs_alt_timer > 0:
+      self._hs_alt_timer += 1
+      if self._hs_alt_timer >= HIGH_SPEED_PAUSE_HOLD_FRAMES and not self._hs_alt_long_triggered:
+        self._hs_alt_long_triggered = True
+        self._hs_toggle_pause(pcm_speed_kph)
 
-    self._high_speed_gas_pressed_prev = bool(CS.gasPressed)
+    for b in CS.buttonEvents:
+      if b.type == ButtonType.accelCruise and b.pressed:
+        if pcm_speed_kph >= TESLA_PCM_CEILING_TRIGGER_KPH or self._high_speed_latched_kph is not None or self._high_speed_paused:
+          self._hs_step_speed(+1, pcm_speed_kph)
+      elif b.type == ButtonType.decelCruise and b.pressed:
+        self._hs_step_speed(-1, pcm_speed_kph)
+      elif b.type == ButtonType.altButton2:
+        if b.pressed:
+          self._hs_alt_timer = 1
+          self._hs_alt_long_triggered = False
+        else:
+          # Short press released before hold threshold:
+          # - If paused: resume immediately
+          # - On PARTY-only bus (no separate tilt left/right): step +5 km/h when at stock ceiling
+          if self._hs_alt_timer > 0 and not self._hs_alt_long_triggered:
+            if self._high_speed_paused:
+              self._hs_toggle_pause(pcm_speed_kph)
+            elif pcm_speed_kph >= TESLA_PCM_CEILING_TRIGGER_KPH or self._high_speed_latched_kph is not None:
+              self._hs_step_speed(+1, pcm_speed_kph)
+          self._hs_alt_timer = 0
+          self._hs_alt_long_triggered = False
+
+    # Stock scroll wheel scrolled down -> step -5 km/h (or exit high-speed latch when <= stock speed)
+    if pcm_speed_kph < self._high_speed_pcm_speed_prev - 0.5:
+      if self._high_speed_paused:
+        self._hs_toggle_pause(pcm_speed_kph)
+      elif self._high_speed_latched_kph is not None:
+        if pcm_speed_kph < TESLA_PCM_CEILING_TRIGGER_KPH - 10.0:
+          self._high_speed_latched_kph = None
+        else:
+          self._hs_step_speed(-1, pcm_speed_kph)
+
     self._high_speed_pcm_speed_prev = pcm_speed_kph
+    if self._high_speed_paused:
+      return V_CRUISE_PAUSED
     return self._high_speed_latched_kph
 
   def update_v_cruise_delta(self, long_press: bool, v_cruise_delta: float) -> tuple[bool, float]:
