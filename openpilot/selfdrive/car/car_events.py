@@ -171,13 +171,7 @@ class CarEvents:
     if CS.steeringPressed:
       events.add(EventName.steerOverride)
     if CS.steeringDisengage and not CS_prev.steeringDisengage:
-      # Do not cancel cruise on manual steering when lateral control is intentionally disabled in High-Speed Dumb Cruise
-      suppress_steer_disengage = (
-        hs_active and self.high_speed_cruise_dumb_mode and
-        (CC is not None and not CC.latActive)
-      )
-      if not suppress_steer_disengage:
-        events.add(EventName.steerDisengage)
+      events.add(EventName.steerDisengage)
     if CS.brakePressed and CS.standstill:
       events.add(EventName.preEnableStandstill)
     if CS.gasPressed:
