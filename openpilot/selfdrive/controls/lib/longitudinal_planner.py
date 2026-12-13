@@ -95,9 +95,13 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     if reset_state:
       self.v_desired_filter.x = v_ego
       init_a = np.clip(sm['carState'].aEgo, ACCEL_MIN, ACCEL_MAX)
-      if self.dumb_cruise_active and v_ego <= v_cruise + 0.5:
-        # Prevent Tesla regen dip on gas-pedal release from seeding negative accel and causing speed undershoot
-        init_a = max(init_a, 0.0)
+      if self.CP.openpilotLongitudinalControl and not high_speed_paused and not sm['carState'].brakePressed:
+        if v_ego <= v_cruise + 1.5:
+          # Prevent Tesla regen dip on gas-pedal release from seeding negative accel at any speed
+          init_a = max(init_a, 0.0)
+        else:
+          # When releasing gas above set speed, cap initial decel to gentle cruise decel instead of hard regen
+          init_a = max(init_a, A_CRUISE_MIN)
       self.output_a_target = init_a
       self.a_cruise = self.output_a_target
       self.accel_boost.reset()
@@ -141,7 +145,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
-    j_up_min = 1.5 if (self.dumb_cruise_active and self.v_desired_filter.x < v_cruise) else None
+    j_up_min = 1.5 if (self.CP.openpilotLongitudinalControl and not high_speed_paused and self.v_desired_filter.x < v_cruise) else None
     j_down_min = 2.5 if high_speed_paused else None
     self.a_cruise = get_cruise_accel(v_cruise, self.v_desired_filter.x, self.a_cruise, prev_output_a_target, self.dt, a_cruise_min, j_up_min=j_up_min, j_down_min=j_down_min)
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
