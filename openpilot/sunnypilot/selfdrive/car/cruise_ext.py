@@ -31,7 +31,7 @@ V_CRUISE_UNSET = 255
 TESLA_PCM_CEILING_TRIGGER_KPH = 139.0
 HIGH_SPEED_STEP_KPH = 5.0
 HIGH_SPEED_PAUSE_HOLD_FRAMES = 50  # 0.5 s at 100 Hz
-HIGH_SPEED_SCROLL_DEBOUNCE_FRAMES = 15  # 0.15 s to distinguish scroll-down/up from pegged-150 scroll-up
+HIGH_SPEED_DOUBLE_CLICK_FRAMES = 40  # 0.4 s window for double-click (SET current speed) & scroll-down debounce
 
 
 def update_manual_button_timers(CS: car.CarState, button_timers: dict[car.CarState.ButtonEvent.Type, int]) -> None:
@@ -131,8 +131,18 @@ class VCruiseHelperSP:
         else:
           self._high_speed_latched_kph = nxt
 
+  def _hs_set_current_speed(self, v_ego_kph: float, pcm_speed_kph: float) -> None:
+    target = float(np.clip(round(v_ego_kph), max(self.v_cruise_min, V_CRUISE_MIN), self.high_speed_cruise_max_kph))
+    self._high_speed_paused = False
+    self._high_speed_saved_kph = target
+    if abs(target - pcm_speed_kph) <= 1.0 and target <= V_CRUISE_MAX:
+      self._high_speed_latched_kph = None
+    else:
+      self._high_speed_latched_kph = target
+
   def update_high_speed_pcm_cruise(self, CS: car.CarState, enabled: bool) -> float | None:
     pcm_speed_kph = CS.cruiseState.speed * CV.MS_TO_KPH
+    v_ego_kph = CS.vEgo * CV.MS_TO_KPH
 
     if (not self.high_speed_cruise_enabled or not self.CP.openpilotLongitudinalControl or
         not enabled or not CS.cruiseState.available or CS.brakePressed or CS.cruiseState.speed <= 0):
@@ -153,7 +163,7 @@ class VCruiseHelperSP:
         self._hs_pending_short_timer = 0
         self._hs_toggle_pause(pcm_speed_kph)
 
-    # Stock scroll wheel changed DI_digitalSpeed -> directly step +5 / -5 and cancel any pending altButton2 pulse
+    # Stock scroll wheel changed DI_digitalSpeed -> directly step +5 / -5 and cancel any pending altButton2 click
     pcm_delta = pcm_speed_kph - self._high_speed_pcm_speed_prev
     if abs(pcm_delta) > 0.5 and self._high_speed_pcm_speed_prev > 0.0:
       self._hs_pending_short_timer = 0
@@ -168,7 +178,7 @@ class VCruiseHelperSP:
         elif self._high_speed_latched_kph is not None:
           self._hs_step_speed(+1, pcm_speed_kph)
 
-    # Deferred short-press fires after 0.15 s ONLY if DI_digitalSpeed did not change (i.e. scroll-up pegged at 150 km/h)
+    # Single short-press fires after 0.40 s if no 2nd click (double-click) and no DI_digitalSpeed change occurred
     if self._hs_pending_short_timer > 0:
       self._hs_pending_short_timer -= 1
       if self._hs_pending_short_timer == 0:
@@ -189,13 +199,13 @@ class VCruiseHelperSP:
           self._hs_alt_long_triggered = False
         else:
           if self._hs_alt_timer > 0 and not self._hs_alt_long_triggered:
-            if self._high_speed_paused:
-              # Resume immediately on short press
-              self._hs_toggle_pause(pcm_speed_kph)
+            if self._hs_pending_short_timer > 0:
+              # Second short click within window -> DOUBLE-CLICK: SET current speed (and resume if paused)
               self._hs_pending_short_timer = 0
+              self._hs_set_current_speed(v_ego_kph, pcm_speed_kph)
             else:
-              # Defer 0.15 s so a scroll-down (which drops DI_digitalSpeed ~20 ms later) cancels this instead of fighting it
-              self._hs_pending_short_timer = HIGH_SPEED_SCROLL_DEBOUNCE_FRAMES
+              # First short click -> wait 0.40 s for possible double-click or scroll-down
+              self._hs_pending_short_timer = HIGH_SPEED_DOUBLE_CLICK_FRAMES
           self._hs_alt_timer = 0
           self._hs_alt_long_triggered = False
 
